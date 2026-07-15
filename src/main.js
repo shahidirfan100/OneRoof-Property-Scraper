@@ -67,58 +67,57 @@ function extractPropertyStubs(text) {
     return results;
 }
 
-function extractImagesFromHtml(html) {
-    const groups = {};
-    const imgRe = /<img\s+alt="([^"]*?)"[\s\S]*?src="(https:\/\/s\.oneroof\.co\.nz\/image\/[^"]*?)"/g;
-    let m;
-    while ((m = imgRe.exec(html)) !== null) {
-        const alt = m[1];
-        const src = m[2].replace(/\/resize,.*$/, '');
-        if (alt === 'logo' || alt === 'icon' || alt === 'loading') continue;
-        const key = alt.replace(/_\d+$/, '');
-        if (!groups[key]) groups[key] = [];
-        groups[key].push(src);
-    }
-    return groups;
-}
+function extractResolvedObjects(stream) {
+    const results = [];
+    const seenIds = new Set();
+    let searchPos = 0;
 
-function normalizeStreet(street) {
-    return street.replace(/[^a-z0-9]/gi, '').toLowerCase();
-}
+    while (true) {
+        const imgStart = stream.indexOf('"images":["http', searchPos);
+        if (imgStart === -1) break;
 
-function matchImages(properties, imageGroups) {
-    const matched = {};
-    const groupKeys = Object.keys(imageGroups);
-    const normGroups = {};
-    for (const key of groupKeys) {
-        normGroups[normalizeStreet(key)] = key;
-    }
+        const searchBack = Math.max(0, imgStart - 2000);
+        const before = stream.slice(searchBack, imgStart);
+        const lastBrace = before.lastIndexOf('{');
 
-    for (const prop of properties) {
-        if (!prop.street) continue;
-        const norm = normalizeStreet(prop.street);
-        const found = normGroups[norm];
-        if (found) {
-            const urls = imageGroups[found];
-            const unique = [...new Set(urls)];
-            if (!matched[prop.id]) matched[prop.id] = [];
-            matched[prop.id] = matched[prop.id].concat(unique);
-        } else {
-            for (const nk of Object.keys(normGroups)) {
-                if (norm.includes(nk) || nk.includes(norm)) {
-                    const urls = imageGroups[normGroups[nk]];
-                    const unique = [...new Set(urls)];
-                    if (!matched[prop.id]) matched[prop.id] = [];
-                    matched[prop.id] = matched[prop.id].concat(unique);
-                    break;
+        if (lastBrace >= 0) {
+            const objStart = searchBack + lastBrace;
+            let fwdPos = objStart;
+            let depth = 0;
+            let inStr = false;
+            let escape = false;
+
+            while (fwdPos < stream.length) {
+                const ch = stream[fwdPos];
+                if (escape) { escape = false; fwdPos++; continue; }
+                if (ch === '\\' && inStr) { escape = true; fwdPos++; continue; }
+                if (ch === '"') inStr = !inStr;
+                if (!inStr) {
+                    if (ch === '{') depth++;
+                    if (ch === '}') { depth--; if (depth === 0) break; }
                 }
+                fwdPos++;
+            }
+
+            if (depth === 0) {
+                try {
+                    const obj = JSON.parse(stream.slice(objStart, fwdPos + 1));
+                    if (obj && typeof obj === 'object' && 'id' in obj && Array.isArray(obj.images) && obj.images.length > 0 && typeof obj.images[0] === 'string' && obj.images[0].startsWith('http')) {
+                        if (!seenIds.has(obj.id)) {
+                            seenIds.add(obj.id);
+                            results.push(obj);
+                        }
+                    }
+                } catch { }
             }
         }
+
+        searchPos = imgStart + 1;
     }
-    return matched;
+    return results;
 }
 
-function mapProperty(raw, images) {
+function mapProperty(raw) {
     const item = {};
     item.id = raw.id;
     item.uid = raw.uid;
@@ -150,10 +149,29 @@ function mapProperty(raw, images) {
     if (raw.lat != null) item.latitude = raw.lat;
     if (raw.lng != null) item.longitude = raw.lng;
 
-    if (images && images.length) {
-        item.main_image = images[0];
-        item.images_count = images.length;
-        item.images = images;
+    if (Array.isArray(raw.images) && raw.images.length) {
+        const realImages = raw.images.filter(u => typeof u === 'string' && u.startsWith('http'));
+        if (realImages.length) {
+            item.main_image = realImages[0];
+            item.images_count = realImages.length;
+        }
+    }
+
+    if (Array.isArray(raw.imageTagTidy) && raw.imageTagTidy.length) {
+        const seenCatUrls = new Set();
+        item.image_categories = raw.imageTagTidy.map(cat => ({
+            label: cat.label,
+            images: (cat.images || []).filter(u => {
+                if (!u.startsWith('http')) return false;
+                if (seenCatUrls.has(u)) return false;
+                seenCatUrls.add(u);
+                return true;
+            }),
+        })).filter(cat => cat.images.length > 0);
+    }
+
+    if (Array.isArray(raw.floorPlanImages) && raw.floorPlanImages.length) {
+        item.floor_plan_images = raw.floorPlanImages;
     }
 
     if (raw.agents && raw.agents.length) {
@@ -246,15 +264,22 @@ async function main() {
             const html = await response.text();
             const stream = extractRscPayloads(html);
             const stubs = extractPropertyStubs(stream);
-            const imageGroups = extractImagesFromHtml(html);
-            const imageMap = matchImages(stubs, imageGroups);
+            const resolved = extractResolvedObjects(stream);
 
             if (stubs.length === 0) {
                 log.info('No properties found on this page, ending pagination');
                 break;
             }
 
-            const mapped = stubs.map(s => mapProperty(s, imageMap[s.id]));
+            const resolvedMap = {};
+            for (const r of resolved) resolvedMap[r.id] = r;
+
+            const merged = stubs.map(s => {
+                const res = resolvedMap[s.id];
+                return res ? { ...s, ...res, images: res.images || s.images } : s;
+            });
+
+            const mapped = merged.map(r => mapProperty(r));
             const deduped = deduplicate(mapped);
             log.info(`Found ${deduped.length} properties on page ${page}`);
 
