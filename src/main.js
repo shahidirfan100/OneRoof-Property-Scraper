@@ -18,7 +18,12 @@ function extractRscPayloads(html) {
     let m;
     while ((m = re.exec(html)) !== null) {
         let s = m[1];
-        s = s.replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c));
+        s = s.replace(/\\(.)/g, (_, c) => {
+            if (c === 'n') return '\n';
+            if (c === 't') return '\t';
+            if (c === 'r') return '\r';
+            return c;
+        });
         payloads.push(s);
     }
     return payloads.join('');
@@ -60,7 +65,7 @@ function extractPropertyStubs(text) {
                         results.push(obj);
                     }
                 }
-            } catch { }
+            } catch { /* not a valid property object */ }
         }
         i = j;
     }
@@ -102,13 +107,15 @@ function extractResolvedObjects(stream) {
             if (depth === 0) {
                 try {
                     const obj = JSON.parse(stream.slice(objStart, fwdPos + 1));
-                    if (obj && typeof obj === 'object' && 'id' in obj && Array.isArray(obj.images) && obj.images.length > 0 && typeof obj.images[0] === 'string' && obj.images[0].startsWith('http')) {
+                    if (obj && typeof obj === 'object' && 'id' in obj
+                        && Array.isArray(obj.images) && obj.images.length > 0
+                        && typeof obj.images[0] === 'string' && obj.images[0].startsWith('http')) {
                         if (!seenIds.has(obj.id)) {
                             seenIds.add(obj.id);
                             results.push(obj);
                         }
                     }
-                } catch { }
+                } catch { /* not a valid resolved object */ }
             }
         }
 
@@ -290,7 +297,7 @@ async function main() {
             }
 
             page++;
-            await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+            await new Promise(r => { setTimeout(r, 500 + Math.random() * 1500); });
         } catch (err) {
             log.error(`Page ${page} failed: ${err.message}`);
             break;
@@ -298,6 +305,7 @@ async function main() {
     }
 
     log.info(`Done. Saved ${saved} properties`);
+    await Actor.exit();
 }
 
-await main().catch(err => { console.error(err); process.exit(1); });
+await main().catch(err => { log.error(err.message); process.exit(1); });
