@@ -1,0 +1,278 @@
+import { Actor, Dataset, log } from 'apify';
+import { Impit } from 'impit';
+
+await Actor.init();
+
+function getPageNum(url) {
+    const m = url.match(/_page_(\d+)/i);
+    return m ? parseInt(m[1], 10) : 1;
+}
+
+function stripPageSuffix(url) {
+    return url.replace(/_page_\d+/i, '');
+}
+
+function extractRscPayloads(html) {
+    const payloads = [];
+    const re = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+        let s = m[1];
+        s = s.replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c));
+        payloads.push(s);
+    }
+    return payloads.join('');
+}
+
+function extractPropertyStubs(text) {
+    const results = [];
+    const seen = new Set();
+    const len = text.length;
+    let i = 0;
+
+    while (i < len) {
+        if (text[i] !== '{') { i++; continue; }
+        let depth = 0;
+        let inStr = false;
+        let escape = false;
+        let j = i;
+
+        while (j < len) {
+            const ch = text[j];
+            if (escape) { escape = false; j++; continue; }
+            if (ch === '\\' && inStr) { escape = true; j++; continue; }
+            if (ch === '"') { inStr = !inStr; j++; continue; }
+            if (!inStr) {
+                if (ch === '{') depth++;
+                if (ch === '}') { depth--; if (depth === 0) { j++; break; } }
+            }
+            j++;
+        }
+
+        if (depth === 0) {
+            const raw = text.slice(i, j);
+            try {
+                const obj = JSON.parse(raw);
+                if (obj && typeof obj === 'object' && !Array.isArray(obj) && 'id' in obj && 'street' in obj && 'priceBold' in obj) {
+                    const key = obj.id;
+                    if (!seen.has(key)) {
+                        seen.add(key);
+                        results.push(obj);
+                    }
+                }
+            } catch { }
+        }
+        i = j;
+    }
+    return results;
+}
+
+function extractImagesFromHtml(html) {
+    const groups = {};
+    const imgRe = /<img\s+alt="([^"]*?)"[\s\S]*?src="(https:\/\/s\.oneroof\.co\.nz\/image\/[^"]*?)"/g;
+    let m;
+    while ((m = imgRe.exec(html)) !== null) {
+        const alt = m[1];
+        const src = m[2].replace(/\/resize,.*$/, '');
+        if (alt === 'logo' || alt === 'icon' || alt === 'loading') continue;
+        const key = alt.replace(/_\d+$/, '');
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(src);
+    }
+    return groups;
+}
+
+function normalizeStreet(street) {
+    return street.replace(/[^a-z0-9]/gi, '').toLowerCase();
+}
+
+function matchImages(properties, imageGroups) {
+    const matched = {};
+    const groupKeys = Object.keys(imageGroups);
+    const normGroups = {};
+    for (const key of groupKeys) {
+        normGroups[normalizeStreet(key)] = key;
+    }
+
+    for (const prop of properties) {
+        if (!prop.street) continue;
+        const norm = normalizeStreet(prop.street);
+        const found = normGroups[norm];
+        if (found) {
+            const urls = imageGroups[found];
+            const unique = [...new Set(urls)];
+            if (!matched[prop.id]) matched[prop.id] = [];
+            matched[prop.id] = matched[prop.id].concat(unique);
+        } else {
+            for (const nk of Object.keys(normGroups)) {
+                if (norm.includes(nk) || nk.includes(norm)) {
+                    const urls = imageGroups[normGroups[nk]];
+                    const unique = [...new Set(urls)];
+                    if (!matched[prop.id]) matched[prop.id] = [];
+                    matched[prop.id] = matched[prop.id].concat(unique);
+                    break;
+                }
+            }
+        }
+    }
+    return matched;
+}
+
+function mapProperty(raw, images) {
+    const item = {};
+    item.id = raw.id;
+    item.uid = raw.uid;
+    if (raw.shareLink) item.url = raw.shareLink;
+
+    if (raw.publishAddress !== false) {
+        const parts = [raw.street, raw.suburb, raw.district, raw.region].filter(Boolean);
+        item.address = parts.join(', ') || null;
+    }
+    if (raw.street) item.street = raw.street;
+    if (raw.suburb) item.suburb = raw.suburb;
+    if (raw.district) item.district = raw.district;
+    if (raw.region) item.region = raw.region;
+
+    if (raw.priceBold) item.price_display = raw.priceBold;
+    if (raw.priceLight) item.price_detail = raw.priceLight;
+    if (raw.priceMethod != null) item.price_method = raw.priceMethod;
+
+    if (raw.bedrooms != null) item.bedrooms = raw.bedrooms;
+    if (raw.bathrooms != null) item.bathrooms = raw.bathrooms;
+    if (raw.carspaces != null) item.carspaces = raw.carspaces;
+    if (raw.landarea != null) item.land_area_sqm = raw.landarea;
+    if (raw.floorarea != null) item.floor_area_sqm = raw.floorarea;
+
+    if (raw.category) item.property_type = raw.category;
+    if (raw.type) item.listing_type = raw.type;
+    if (raw.code) item.listing_ref = raw.code;
+
+    if (raw.lat != null) item.latitude = raw.lat;
+    if (raw.lng != null) item.longitude = raw.lng;
+
+    if (images && images.length) {
+        item.main_image = images[0];
+        item.images_count = images.length;
+        item.images = images;
+    }
+
+    if (raw.agents && raw.agents.length) {
+        item.agent_name = raw.agents[0].name;
+        item.agent_phone = raw.agents[0].phoneNumber;
+        if (raw.agents[0].icon) item.agent_image = raw.agents[0].icon;
+    }
+    if (raw.office && raw.office.name) {
+        item.office_name = raw.office.name;
+        if (raw.office.icon) item.office_logo = raw.office.icon;
+    }
+
+    if (raw.openHomes && raw.openHomes.times && raw.openHomes.times.length) {
+        item.open_homes = raw.openHomes.times.map(t => ({
+            start: t.start,
+            end: t.end,
+        }));
+    }
+
+    if (raw.auction && raw.auction.start) {
+        item.auction_start = raw.auction.start;
+        item.auction_end = raw.auction.end;
+        if (raw.auction.auctionAddress) item.auction_address = raw.auction.auctionAddress;
+    }
+
+    if (raw.rv) item.rv = raw.rv;
+    if (raw.buildingAge) item.building_age = raw.buildingAge;
+    if (raw.status != null) item.status = raw.status;
+    if (raw.listingDate) item.listing_date = raw.listingDate;
+    if (raw.teaser) item.teaser = raw.teaser;
+    if (raw.brief) item.brief = raw.brief;
+
+    if (raw.avm) {
+        if (raw.avm.avm) item.avm_value = raw.avm.avm;
+        if (raw.avm.low) item.avm_low = raw.avm.low;
+        if (raw.avm.high) item.avm_high = raw.avm.high;
+        if (raw.avm.confidenceScore) item.avm_confidence = raw.avm.confidenceScore;
+    }
+
+    return item;
+}
+
+function deduplicate(items) {
+    const seen = new Set();
+    return items.filter(item => {
+        const key = item.id || item.uid || item.url;
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
+async function main() {
+    const input = (await Actor.getInput()) || {};
+    const {
+        startUrl = 'https://www.oneroof.co.nz/search/houses-for-sale/region_all-new-zealand-1_page_1',
+        results_wanted = 20,
+        max_pages = 10,
+        proxyConfiguration,
+    } = input;
+
+    const isApifyCloud = Actor.isAtHome();
+    let proxyUrl;
+    if (proxyConfiguration?.useApifyProxy && isApifyCloud) {
+        const proxyConf = await Actor.createProxyConfiguration({ ...proxyConfiguration });
+        proxyUrl = await proxyConf.newUrl();
+    }
+
+    const client = new Impit({
+        browser: 'chrome',
+        ignoreTlsErrors: true,
+        ...(proxyUrl && { proxyUrl }),
+    });
+
+    const baseUrl = stripPageSuffix(startUrl);
+    let page = getPageNum(startUrl);
+    let saved = 0;
+
+    while (saved < results_wanted && page <= max_pages) {
+        const url = `${baseUrl}_page_${page}`;
+        log.info(`Fetching page ${page}`);
+
+        try {
+            const response = await client.fetch(url);
+            if (!response.ok) {
+                log.warning(`HTTP ${response.status} on page ${page}, stopping`);
+                break;
+            }
+
+            const html = await response.text();
+            const stream = extractRscPayloads(html);
+            const stubs = extractPropertyStubs(stream);
+            const imageGroups = extractImagesFromHtml(html);
+            const imageMap = matchImages(stubs, imageGroups);
+
+            if (stubs.length === 0) {
+                log.info('No properties found on this page, ending pagination');
+                break;
+            }
+
+            const mapped = stubs.map(s => mapProperty(s, imageMap[s.id]));
+            const deduped = deduplicate(mapped);
+            log.info(`Found ${deduped.length} properties on page ${page}`);
+
+            for (const item of deduped) {
+                if (saved >= results_wanted) break;
+                await Dataset.pushData(item);
+                saved++;
+            }
+
+            page++;
+            await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+        } catch (err) {
+            log.error(`Page ${page} failed: ${err.message}`);
+            break;
+        }
+    }
+
+    log.info(`Done. Saved ${saved} properties`);
+}
+
+await main().catch(err => { console.error(err); process.exit(1); });

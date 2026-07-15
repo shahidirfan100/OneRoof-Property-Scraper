@@ -1,0 +1,21 @@
+{
+  "name": "oneroof-property-scraper",
+  "version": "1.0",
+  "description": "Scrape property listings from OneRoof.co.nz — price, beds, baths, address, agent, images and more from New Zealand's leading real estate portal.",
+  "type": "module",
+  "dependencies": {
+    "apify": "^3.7.2",
+    "impit": "^0.14.2"
+  },
+  "devDependencies": {
+    "@apify/eslint-config": "^2.0.0",
+    "eslint": "^9.29.0"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
+  },
+  "author": "Shahid Irfan",
+  "license": "ISC"
+}

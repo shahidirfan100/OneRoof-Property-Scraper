@@ -1,0 +1,43 @@
+{
+  "actorSpecification": 1,
+  "views": {
+    "overview": {
+      "title": "Properties",
+      "transformation": {
+        "fields": [
+          "address",
+          "suburb",
+          "region",
+          "price_display",
+          "bedrooms",
+          "bathrooms",
+          "carspaces",
+          "property_type",
+          "land_area_sqm",
+          "agent_name",
+          "office_name",
+          "url",
+          "main_image"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "address": { "label": "Address", "format": "text" },
+          "suburb": { "label": "Suburb", "format": "text" },
+          "region": { "label": "Region", "format": "text" },
+          "price_display": { "label": "Price", "format": "text" },
+          "bedrooms": { "label": "Beds", "format": "text" },
+          "bathrooms": { "label": "Baths", "format": "text" },
+          "carspaces": { "label": "Parking", "format": "text" },
+          "property_type": { "label": "Type", "format": "text" },
+          "land_area_sqm": { "label": "Land (sqm)", "format": "text" },
+          "agent_name": { "label": "Agent", "format": "text" },
+          "office_name": { "label": "Agency", "format": "text" },
+          "url": { "label": "URL", "format": "link" },
+          "main_image": { "label": "Image", "format": "image" }
+        }
+      }
+    }
+  }
+}

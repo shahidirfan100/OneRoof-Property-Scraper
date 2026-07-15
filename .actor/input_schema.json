@@ -1,0 +1,42 @@
+{
+  "title": "OneRoof Property Scraper",
+  "description": "Scrape property listings from OneRoof.co.nz. Provide a search URL from OneRoof or use defaults. Extracts price, beds, baths, address, agent, images and more.",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "startUrl": {
+      "title": "OneRoof Search URL",
+      "type": "string",
+      "description": "Full OneRoof search URL to scrape. Example: https://www.oneroof.co.nz/search/houses-for-sale/auckland-35_page_1",
+      "editor": "textfield",
+      "prefill": "https://www.oneroof.co.nz/search/houses-for-sale/region_all-new-zealand-1_page_1"
+    },
+    "results_wanted": {
+      "title": "Maximum properties",
+      "type": "integer",
+      "description": "Maximum number of property listings to collect.",
+      "minimum": 1,
+      "default": 20,
+      "editor": "number"
+    },
+    "max_pages": {
+      "title": "Maximum pages",
+      "type": "integer",
+      "description": "Safety cap on the number of search result pages to visit.",
+      "minimum": 1,
+      "default": 10,
+      "editor": "number"
+    },
+    "proxyConfiguration": {
+      "title": "Proxy configuration",
+      "type": "object",
+      "description": "Use Apify Proxy (residential recommended for NZ sites).",
+      "editor": "proxy",
+      "default": {
+        "useApifyProxy": false
+      }
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
