@@ -9,7 +9,8 @@
       "type": "string",
       "description": "Full OneRoof search URL to scrape. Example: https://www.oneroof.co.nz/search/houses-for-sale/auckland-35_page_1",
       "editor": "textfield",
-      "prefill": "https://www.oneroof.co.nz/search/houses-for-sale/region_all-new-zealand-1_page_1"
+      "prefill": "https://www.oneroof.co.nz/search/houses-for-sale/region_all-new-zealand-1_page_1",
+      "default": "https://www.oneroof.co.nz/search/houses-for-sale/region_all-new-zealand-1_page_1"
     },
     "results_wanted": {
       "title": "Maximum properties",
@@ -17,7 +18,6 @@
       "description": "Maximum number of property listings to collect.",
       "minimum": 1,
       "default": 20,
-      "prefill": 20,
       "editor": "number"
     },
     "max_pages": {
